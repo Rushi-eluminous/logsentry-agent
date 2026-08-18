@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  LogSentry agent, containerised.
+#
+#      cp .env.example .env        # then set LOGSENTRY_HOSTNAME
+#      docker compose up -d
+#      docker compose exec agent logsentry add-project
+#
+#  `add-project` is safe to run again any time you put another project on this
+#  server. It appends to ./logsentry.yml and never touches the projects already
+#  collecting.
+#
+#  If your apps run natively on the host, prefer `sudo ./install.sh` instead -
+#  it needs no mounts, no host_root and no hostname override. Use this file when
+#  your apps run in Docker, or when you would rather not install Python.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: logsentry-agent:0.2.0
+    container_name: logsentry-agent
+    restart: unless-stopped
+
+    # Bound, because the box this runs on is the box whose logs it reads.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    environment:
+      LOGSENTRY_CONFIG: /etc/logsentry/logsentry.yml
+      # REQUIRED. gethostname() in here is a container id, and shipping under
+      # that name would create a new Server row on every restart. The agent
+      # refuses to start rather than do it quietly, so compose fails loudly here
+      # instead of the container coming up broken.
+      LOGSENTRY_HOSTNAME: ${LOGSENTRY_HOSTNAME:?set LOGSENTRY_HOSTNAME in .env to this machine's real host name}
+      # Host paths in logsentry.yml are translated through this prefix when a
+      # file is opened. The config keeps REAL host paths either way, so the same
+      # file works whether the agent is containerised or native.
+      LOGSENTRY_HOST_ROOT: ${LOGSENTRY_HOST_ROOT:-/hostfs}
+
+    volumes:
+      # READ-WRITE on purpose. `run` never writes to it, but
+      # `docker compose exec agent logsentry add-project` does, and that is the
+      # supported way to add project #2 on a containerised install.
+      - ./logsentry.yml:/etc/logsentry/logsentry.yml
+
+      # Offsets, rotation fingerprints and any buffered records. On a named
+      # volume so `docker compose down` does not make the agent re-read every
+      # log file from the top next time it starts.
+      - agent_state:/var/lib/logsentry
+
+      # ── the logs themselves, all read-only ───────────────────────────────
+      - /var/log:/hostfs/var/log:ro
+      # Wherever your apps write. Set APP_LOG_DIR in .env; the same value on both
+      # sides is what keeps logsentry.yml holding real host paths.
+      - ${APP_LOG_DIR:-/srv}:/hostfs${APP_LOG_DIR:-/srv}:ro
+
+      # ── container stdout logs ────────────────────────────────────────────
+      # Uncomment this AND the `user: "0:0"` line below to collect the stdout of
+      # other containers. /var/lib/docker/containers is 0700 root:root, so there
+      # is no unprivileged way to read it - see docs/DOCKER.md before you do.
+      # - /var/lib/docker/containers:/hostfs/var/lib/docker/containers:ro
+
+    # Required ONLY for the docker-containers mount above. Leave it commented out
+    # otherwise - there is no reason for this to run as root to read normal files.
+    # user: "0:0"
+
+    # Lets the agent reach a backend running on the host itself
+    # (server_url: http://host.docker.internal:8000).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    deploy:
+      resources:
+        limits:
+          # Generous. Real usage is a few tens of MB; the ceiling is the in-memory
+          # batch, which is capped at 50 records or 6 MiB per project.
+          memory: 256m
+
+volumes:
+  agent_state:

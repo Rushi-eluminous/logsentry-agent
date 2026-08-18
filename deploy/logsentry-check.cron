@@ -1,0 +1,22 @@
+# Optional: alert if the agent stops being healthy.
+#
+#   sudo cp deploy/logsentry-check.cron /etc/cron.d/logsentry-check
+#   sudo chmod 644 /etc/cron.d/logsentry-check
+#
+# `logsentry check --quiet` prints nothing and answers with its exit code:
+#
+#   0  everything green
+#   1  warnings only - an unreadable path, a glob matching nothing, a big
+#      backlog, a clock skew. Still collecting.
+#   2  something is broken - a rejected API key, an unreachable backend, an
+#      unwritable state directory. NOT collecting, or not all of it.
+#   3  no usable config at all
+#
+# cron mails you only when a command writes to stdout/stderr or exits non-zero,
+# so this is silent until something is actually wrong. Exit 1 is deliberately
+# tolerated here - warnings are worth a daily look, not a 3am page. Drop the
+# `|| [ $? -eq 1 ]` if you want to hear about those too.
+
+MAILTO=root
+
+17 * * * * logsentry /usr/local/bin/logsentry check --quiet || [ $? -eq 1 ] || echo "LogSentry agent on $(hostname) is unhealthy - run: logsentry check"

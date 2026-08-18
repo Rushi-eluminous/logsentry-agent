@@ -1,0 +1,4 @@
+# Development only. install.sh never installs these on a server.
+-r requirements.txt
+pytest>=7.4
+watchfiles>=0.21

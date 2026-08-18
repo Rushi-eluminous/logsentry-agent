@@ -1,0 +1,160 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  LogSentry agent — ONE file per server, listing every project on that server.
+#
+#  This file is YOURS. `logsentry run` never writes to it. The only commands that
+#  edit it are `logsentry add-project`, `logsentry remove`, `logsentry disable`
+#  and `logsentry enable` — and every one of them takes a .bak copy first and
+#  refuses to save anything that no longer parses or that would alter a project
+#  it was not asked to touch.
+#
+#  IT CONTAINS LIVE API KEYS.  chmod 600.  Never commit it.
+#
+#  You do not have to write this by hand:
+#      sudo ./install.sh          installs (or skips) and then adds a project
+#      logsentry add-project      add another project later
+#      logsentry list             see what this server is collecting
+#      logsentry check            is it healthy? (the exit code says so too)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# ── server-wide ──────────────────────────────────────────────────────────────
+
+# Where the backend is, from the AGENT's point of view.
+#   https://logsentry.example.com     normal production
+#   http://host.docker.internal:8000  agent in docker, backend on the host
+#   http://localhost:8000             both running natively on this box
+server_url: https://logsentry.example.com
+
+# How this machine identifies itself. The backend keeps one Server row per
+# (project, hostname), so this is the name you will see in the dashboard.
+#
+#   LEAVE IT UNSET on a normal install — socket.gethostname() is correct, and an
+#   unset value is exactly what makes this file portable to another machine.
+#
+#   SET IT (or LOGSENTRY_HOSTNAME) when the agent runs in a container. In there
+#   gethostname() returns a 12-hex container id, so every container restart would
+#   create a brand new Server row and fill your dashboard with dead hosts. The
+#   agent refuses to start in that situation rather than quietly doing it.
+# hostname: web-prod-01
+
+# Only for a CONTAINERISED agent, when the host's filesystem is bind-mounted
+# under a prefix (-v /var/log:/hostfs/var/log:ro).
+#
+# log_paths below always stay REAL HOST PATHS — that is what you typed, what the
+# dashboard shows as source_file, and what offsets are keyed by. This prefix is
+# added only at the moment a file is opened, so moving the agent from a native
+# install into a container never resets a single offset.
+# host_root: /hostfs
+
+# Agent-owned files. Both must be on writable, persistent storage.
+#   logsentry.state.yml   byte offsets + rotation fingerprints + server ids,
+#                         for every project. Delete it and the agent re-registers
+#                         and re-reads. You never need to edit it.
+#   buffer/<slug>.jsonl   records held while the backend is unreachable. Created
+#                         only when it is, and deleted once they are delivered.
+state_file: /var/lib/logsentry/logsentry.state.yml
+buffer_dir:  /var/lib/logsentry/buffer
+
+
+# ── optional tuning ──────────────────────────────────────────────────────────
+# Delete this whole block to accept the defaults, which are what is shown here.
+tuning:
+  batch_max_lines: 50            # flush a project's batch at this many records...
+  batch_max_seconds: 2.0         # ...or after this long, whichever comes first
+  max_batch_bytes: 6291456       # 6 MiB cap on one POST body (nginx allows 32m)
+  metrics_interval: 10.0         # CPU/RAM/disk sample cadence
+  poll_interval: 0.25            # how often files are checked for new bytes
+  multiline_idle: 1.0            # close a possibly-multi-line record after this gap
+  glob_rescan_interval: 15.0     # how often glob patterns are re-expanded
+  glob_max_files: 200            # per pattern; past this, the newest files win
+  max_files_per_project: 500
+  buffer_max_lines: 5000         # per project; oldest are dropped past this
+  buffer_chunk: 200              # records replayed per request
+  backoff_start: 2.0             # 2s -> 4s -> ... -> 60s on failure
+  backoff_max: 60.0
+  http_timeout: 15.0
+  http_connect_timeout: 5.0
+  max_field_chars: 8000          # single absurd lines are truncated, not dropped
+  # A file we have never seen before: read it from the top if it is smaller than
+  # this, otherwise start at the end. Stops one new glob on a busy server from
+  # shipping a hundred gigabytes of history. `run --from-start` overrides it.
+  start_from_zero_max_bytes: 2097152
+  state_ttl_days: 14             # forget offsets for files gone this long
+
+
+# ── per-project defaults ─────────────────────────────────────────────────────
+# Any project may override any of these.
+defaults:
+  # Host CPU/RAM/disk is host-wide, so with N projects the same sample is sent N
+  # times — a few rows a minute each. That is deliberate: the alternative leaves
+  # every project but one with a dead CPU chart, which reads as a broken agent.
+  metrics: true
+  format: text
+  # Never tail rotated or compressed copies. Applied to every glob.
+  exclude: ["*.gz", "*.zip", "*.bz2", "*.[0-9]", "*.old"]
+
+
+# ── the projects ─────────────────────────────────────────────────────────────
+projects:
+
+  # ── a plain app on the host ────────────────────────────────────────────────
+  - name: Demo API
+    # slug: demo-api                  # derived from name if omitted; must be unique
+    api_key: ls_prod_9f4c2a7e6b1d8035ae91cc4d2f7b6e08
+    enabled: true
+    metrics: true
+    log_paths:
+      # simplest form — one absolute path
+      - /var/www/demo/storage/logs/laravel.log
+
+      # mapping form, when you want to label the source. `service` becomes
+      # meta.service, which is what the dashboard groups Issues by.
+      - path: /var/log/nginx/demo-error.log
+        service: nginx
+
+      # a glob. Re-expanded every 15s, so tomorrow's log file is picked up on
+      # its own. Files that disappear keep their offset in case they come back.
+      - path: /var/www/demo/storage/logs/*.log
+
+  # ── an app running in Docker ───────────────────────────────────────────────
+  - name: Payments
+    # Keys do not have to live in this file:
+    #   ${PAYMENTS_API_KEY}            from the environment
+    #   ${PAYMENTS_API_KEY:-fallback}  with a default
+    #   api_key_file: /run/secrets/payments_key    (docker/k8s secrets)
+    api_key: ${PAYMENTS_API_KEY}
+    enabled: true
+    # Metrics are already being sent by Demo API above, and they describe the same
+    # machine. Turn them off here if the duplicate rows bother you — the cost is
+    # that this project's CPU chart stays empty.
+    metrics: false
+    log_paths:
+      # If the container writes to a bind-mounted directory, this is just a path.
+      - /srv/payments/logs/*.log
+
+      # If it only writes to stdout, read Docker's own log file. `logsentry
+      # discover-docker --yaml` prints these lines for you.
+      #
+      # READ docs/DOCKER.md FIRST: /var/lib/docker/containers is 0700 root:root,
+      # so an agent running as an unprivileged user cannot read it at all.
+      - path: /var/lib/docker/containers/*/*-json.log
+        format: docker-json
+        # {container_id} {basename} {dirname} are substituted per matched file
+        service: "docker:{container_id}"
+        # OFF by default, and it should stay off for most containers: Python's
+        # logging, uvicorn, nginx and most Go apps write EVERYTHING to stderr, so
+        # turning this on there would file an Issue for every INFO line. Only set
+        # it for a container you know writes structured stderr.
+        # stderr_level: ERROR
+        # extra excludes, on top of defaults.exclude above
+        # exclude: ["*/f3a2b1*"]
+
+  # ── parked ─────────────────────────────────────────────────────────────────
+  # `enabled: false` keeps the project and its saved offsets but stops collecting.
+  # `logsentry enable <slug>` resumes from the exact byte it stopped at.
+  - name: Old Service
+    slug: old-service
+    api_key: ls_prod_0000000000000000000000000000000000000000
+    enabled: false
+    log_paths:
+      - /var/log/old-service.log

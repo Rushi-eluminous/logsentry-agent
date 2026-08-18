@@ -1,0 +1,21 @@
+# Never bake a live config, a key backup or saved offsets into an image.
+logsentry.yml
+*.bak
+*.tmp
+*.state.yml
+buffer/
+.env
+.offsets.json
+.retry-buffer.jsonl
+
+sample-logs/
+tests/
+docs/
+*.md
+.git/
+.gitignore
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/

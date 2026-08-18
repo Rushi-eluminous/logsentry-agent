@@ -1,0 +1,26 @@
+# YOUR config. Holds a live API key for every project on the server.
+# Never commit it. logsentry.example.yml is the one that ships.
+logsentry.yml
+
+# Backups and half-written files from `add-project` / `remove`. These hold keys too.
+*.bak
+*.tmp
+
+# Agent-owned runtime state: byte offsets, rotation fingerprints, server ids, and
+# records held while the backend was unreachable.
+*.state.yml
+*.state.yml.corrupt-*
+buffer/
+.offsets.json
+.retry-buffer.jsonl
+
+# Output of tools/fake_logs.py
+sample-logs/
+
+.env
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/

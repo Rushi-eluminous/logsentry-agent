@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Development / evaluation stack. Nothing else needs to be installed.
+#
+#      cp .env.example .env
+#      docker compose -f docker-compose.dev.yml up -d --build
+#      docker compose -f docker-compose.dev.yml exec agent logsentry add-project
+#      docker compose -f docker-compose.dev.yml logs -f agent
+#
+#  Two differences from docker-compose.yml:
+#
+#    * fake-logs writes a realistic, deliberately messy log stream into a shared
+#      volume, so you can prove the whole pipeline - parsing, multi-line joining,
+#      rotation detection, docker-json - without wiring up a real app first.
+#    * the agent runs under watchfiles, so editing any of the three .py files or
+#      logsentry.yml restarts it immediately.
+#
+#  Pointing it at a real app instead: set LOCAL_LOG_DIR in .env. If you have the
+#  main LogSentry repo checked out next to this one, the demo API's logs are at
+#      LOCAL_LOG_DIR=../ai-logging-monitoring/demo-api/logs
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  fake-logs:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: logsentry-fake-logs
+    restart: unless-stopped
+    volumes:
+      - ./tools:/tools:ro
+      - fake_logs:/logs
+    # Writes app.log (mixed formats + stack traces), rotates it every 300 lines
+    # to exercise rotation detection, and writes a docker-json file containing a
+    # deliberately split >16 KiB line.
+    command: >
+      python /tools/fake_logs.py --dir /logs --rate 2 --rotate-every 300
+      --rotate-mode copytruncate --docker-json
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: logsentry-agent-dev
+    depends_on:
+      - fake-logs
+    environment:
+      LOGSENTRY_CONFIG: /app/logsentry.yml
+      # Without this the agent would report a container id as its hostname and
+      # refuse to start. Any name you like - it is what the dashboard shows.
+      LOGSENTRY_HOSTNAME: ${LOGSENTRY_HOSTNAME:-dev-host}
+      # Bind mounts deliver no inotify events on Docker Desktop, so the watcher
+      # sees nothing at all without polling.
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - .:/app
+      - fake_logs:/logs:ro
+      # A real app's logs, if you want them instead of the generated ones.
+      - ${LOCAL_LOG_DIR:-./tools}:/app-logs:ro
+      # State on a named volume, deliberately NOT in /app: the agent rewrites it
+      # every second or so, and a state file inside the watched tree bumps the
+      # directory's mtime and makes watchfiles restart the agent in a loop.
+      - agent_state_dev:/var/lib/logsentry
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # No restart policy, unlike everything else here. watchfiles stays alive when
+    # the wrapped command exits, so a missing or wrong logsentry.yml leaves this
+    # container idle with the error printed once - and fixing the file restarts
+    # the agent on its own. `restart: unless-stopped` would make that a crash loop.
+    #
+    # touch: watchfiles refuses to start on a path that does not exist, and
+    # logsentry.yml is gitignored (absent on a fresh clone). An empty file makes
+    # the agent print "no projects yet" and leaves the watcher idling, so running
+    # add-project starts it by itself.
+    #
+    # Watch the FILES, never /app - see the state volume note above.
+    command: >
+      sh -c "touch /app/logsentry.yml &&
+      exec watchfiles --target-type command
+      'python logsentry_agent.py run'
+      /app/logsentry_agent.py /app/logsentry_tail.py /app/logsentry_ship.py
+      /app/logsentry.yml"
+
+volumes:
+  fake_logs:
+  agent_state_dev:

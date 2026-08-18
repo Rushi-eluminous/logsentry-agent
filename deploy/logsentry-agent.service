@@ -1,0 +1,47 @@
+[Unit]
+Description=LogSentry Agent - ships log files and host metrics for every project on this server
+Documentation=https://github.com/Rushi-eluminous/logsentry-agent
+After=network-online.target
+Wants=network-online.target
+
+# If every project has been deactivated (a rotated key, say), the agent exits 78
+# on purpose - a process that is alive but shipping nothing is an invisible
+# outage. These two make systemd give up after five tries instead of hammering
+# the backend forever, and leave the unit in `failed` where monitoring sees it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=logsentry
+Group=logsentry
+
+Environment=LOGSENTRY_CONFIG=/etc/logsentry/logsentry.yml
+ExecStart=/opt/logsentry/venv/bin/python /opt/logsentry/logsentry_agent.py run
+
+Restart=always
+RestartSec=5
+
+# On SIGTERM the agent closes any half-assembled multi-line record, drains every
+# file one last time, flushes, and persists offsets. Give it room to finish.
+TimeoutStopSec=20
+
+# ── hardening ────────────────────────────────────────────────────────────────
+# The agent needs to READ log files anywhere on the box and WRITE only its own
+# state directory. Nothing here needs root.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/logsentry
+
+# NOTE: reading a container's stdout log (/var/lib/docker/containers, which is
+# 0700 root:root) is NOT possible under this unit, and no group membership fixes
+# it. See docs/DOCKER.md - the supported answer is to run the agent as a
+# container for that case.
+
+[Install]
+WantedBy=multi-user.target
