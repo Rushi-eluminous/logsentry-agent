@@ -95,11 +95,22 @@ class StateVersionError(Exception):
 # ---------------------------------------------------------------------------
 
 # Timestamp at the very start of a line. Covers ISO-8601 (winston, Laravel,
-# python logging) and the classic syslog "Aug 10 12:04:11" shape.
+# python logging), the classic syslog "Aug 10 12:04:11" shape, and PHP's
+# error_log "10-Aug-2026 12:04:11 UTC" shape (day first, month as a word).
+#
+# PHP matters more than it looks: without it every WordPress debug.log line falls
+# through is_record_start() to "continuation", so a whole file of repeating notices
+# is glued into ONE record and truncated at max_field_chars.
+#
+# The (?=\]) on PHP's trailing zone name is load-bearing. PHP writes "[<date> UTC]",
+# and swallowing the zone is what keeps it out of the message - but an unguarded
+# \s+[A-Za-z]\w* would also eat the "PHP" of an unbracketed "10-Aug-2026 12:04:11
+# PHP Notice: ...". Only consume the zone when a closing bracket follows it.
 TS_START_RE = re.compile(
     r"^\s*[\[\(]?"
     r"(?P<ts>"
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?"
+    r"|\d{1,2}-[A-Z][a-z]{2}-\d{4}[T ]\d{2}:\d{2}:\d{2}(?:\s+[A-Za-z][A-Za-z0-9_+\-/]*(?=\]))?"
     r"|[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}"
     r")"
 )

@@ -5,7 +5,7 @@ One agent per server. That one agent collects for **every project on the server*
 each with its own API key and its own log paths.
 
 The command you actually have to remember is **`sudo ./install.sh`**.
-Run it the first time to install. Run the *same* command months later to add
+Run it the first time to install. Run the _same_ command months later to add
 another project — it notices the agent is already there, skips the install, and
 goes straight to asking which project to add.
 
@@ -31,16 +31,23 @@ collected.
 ```bash
 git clone https://github.com/Rushi-eluminous/logsentry-agent.git
 cd logsentry-agent
-sudo ./install.sh
+sudo ./install.sh --server-url https://logsentry.example.com
 ```
 
-It asks three things:
+The dashboard's project page prints that block with your own backend URL already
+in it — copy it rather than typing the address.
 
-| It asks | You answer |
-|---|---|
-| Backend URL | `https://logsentry.example.com` — the address of your LogSentry dashboard |
-| Project API key | paste it; it is validated against the backend before anything is written |
-| Log file paths | one per line, blank line to finish. Globs are fine: `/var/www/app/storage/logs/*.log` |
+It then asks two things:
+
+| It asks         | You answer                                                                            |
+| --------------- | ------------------------------------------------------------------------------------- |
+| Project API key | paste it; it is validated against the backend before anything is written              |
+| Log file paths  | one per line, blank line to finish. Globs are fine: `/var/www/app/storage/logs/*.log` |
+
+Leave `--server-url` off and it asks for the backend URL first — the address of
+your LogSentry dashboard, e.g. `https://logsentry.example.com`. On a server that
+already has the agent the flag is ignored: the backend in
+`/etc/logsentry/logsentry.yml` wins.
 
 What it does, in order:
 
@@ -84,6 +91,7 @@ sudo ./install.sh \
 
 `--key-env VAR` and `--key-file /path` work instead of `--key` if you would rather
 not put a key on the command line, where it lands in shell history and `ps`.
+
 </details>
 
 ---
@@ -168,12 +176,12 @@ journalctl -u logsentry-agent --since "1 hour ago"
 `logsentry check` exit codes — designed so a cron job or monitoring probe can use
 them directly (there is a ready-made one in `deploy/logsentry-check.cron`):
 
-| Code | Meaning |
-|---|---|
-| `0` | everything green |
-| `1` | warnings only — an unreadable path, a glob matching nothing, a large backlog, a clock skew. Still collecting. |
-| `2` | broken — a rejected API key, an unreachable backend, an unwritable state directory |
-| `3` | no usable config at all |
+| Code | Meaning                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------- |
+| `0`  | everything green                                                                                              |
+| `1`  | warnings only — an unreadable path, a glob matching nothing, a large backlog, a clock skew. Still collecting. |
+| `2`  | broken — a rejected API key, an unreachable backend, an unwritable state directory                            |
+| `3`  | no usable config at all                                                                                       |
 
 ```bash
 logsentry check --json                # for scripts
@@ -183,13 +191,13 @@ logsentry check --project payments-api
 
 ### Where everything lives
 
-| Path | What it is |
-|---|---|
-| `/etc/logsentry/logsentry.yml` | **Yours.** Every project, its key, its log paths. `chmod 600`. `run` never writes to it. |
-| `/var/lib/logsentry/logsentry.state.yml` | **The agent's.** Byte offsets, rotation fingerprints, server ids. Delete it and the agent re-registers and re-reads. |
-| `/var/lib/logsentry/buffer/<slug>.jsonl` | Records held while the backend was unreachable. Only exists while there are any. |
-| `/opt/logsentry/` | The agent and its venv. |
-| `/etc/systemd/system/logsentry-agent.service` | The service. |
+| Path                                          | What it is                                                                                                           |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `/etc/logsentry/logsentry.yml`                | **Yours.** Every project, its key, its log paths. `chmod 600`. `run` never writes to it.                             |
+| `/var/lib/logsentry/logsentry.state.yml`      | **The agent's.** Byte offsets, rotation fingerprints, server ids. Delete it and the agent re-registers and re-reads. |
+| `/var/lib/logsentry/buffer/<slug>.jsonl`      | Records held while the backend was unreachable. Only exists while there are any.                                     |
+| `/opt/logsentry/`                             | The agent and its venv.                                                                                              |
+| `/etc/systemd/system/logsentry-agent.service` | The service.                                                                                                         |
 
 ---
 
@@ -259,13 +267,13 @@ sudo systemctl restart logsentry-agent
 **Read this first.** `/var/lib/docker/containers` is `0700 root:root`. An agent
 running as the unprivileged `logsentry` user **cannot read it**, and no group
 membership changes that — being in the `docker` group grants access to the
-*socket*, not to those files. There are three honest options:
+_socket_, not to those files. There are three honest options:
 
-| Option | Verdict |
-|---|---|
-| Have the app write to a bind-mounted directory on the host | **Best.** Then it is just a normal path and none of this applies. |
-| Run the agent as a container with that directory mounted read-only ([section 6](#6-running-the-agent-itself-in-docker)) | **Recommended** when you need container stdout. |
-| Run the agent natively as root | Works. Gives up the unprivileged-service property. |
+| Option                                                                                                                  | Verdict                                                           |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Have the app write to a bind-mounted directory on the host                                                              | **Best.** Then it is just a normal path and none of this applies. |
+| Run the agent as a container with that directory mounted read-only ([section 6](#6-running-the-agent-itself-in-docker)) | **Recommended** when you need container stdout.                   |
+| Run the agent natively as root                                                                                          | Works. Gives up the unprivileged-service property.                |
 
 ### The app writes to a mounted directory (the easy case)
 
@@ -292,12 +300,12 @@ be tailed as a file at all.
 Then in `/etc/logsentry/logsentry.yml`:
 
 ```yaml
-    log_paths:
-      # A glob, so a redeployed container (new id, new path) is picked up on its
-      # own within 15 seconds. Pinning one container id would break on every deploy.
-      - path: /var/lib/docker/containers/*/*-json.log
-        format: docker-json
-        service: "docker:{container_id}"
+log_paths:
+  # A glob, so a redeployed container (new id, new path) is picked up on its
+  # own within 15 seconds. Pinning one container id would break on every deploy.
+  - path: /var/lib/docker/containers/*/*-json.log
+    format: docker-json
+    service: "docker:{container_id}"
 ```
 
 `format: docker-json` unwraps Docker's `{"log": "...", "stream": "...", "time": "..."}`
@@ -309,7 +317,7 @@ Normal multi-line stack-trace joining then happens on top of that as usual.
 real container names instead, which read better if you do not need the glob.
 
 > **`stderr` does not become `ERROR`.** Python's `logging`, uvicorn, nginx and
-> most Go apps write *everything* to stderr, so treating it as an error level
+> most Go apps write _everything_ to stderr, so treating it as an error level
 > would file an Issue for every INFO line. `meta.stream` is always recorded, and
 > `stderr_level: ERROR` on a source opts in for a container you know writes
 > structured stderr.
@@ -432,6 +440,7 @@ sudo systemctl restart logsentry-agent
 
 `migrate` carries over the key, the log paths **and the saved byte offsets**, so
 nothing is re-sent. Without it, cutting over re-reads every log file from the top.
+
 </details>
 
 ---
@@ -459,28 +468,28 @@ logsentry paths
 journalctl -u logsentry-agent -n 100 --no-pager
 ```
 
-| Symptom | Cause and fix |
-|---|---|
-| `✗ Invalid API key` | Wrong or rotated key. Copy it again from the project page, then `logsentry remove <slug> --yes && logsentry add-project`. |
-| One project stopped, the rest are fine | Its key was rotated or the project was deactivated. The warning in the log names it. This is by design — one dead key never takes the others down. |
-| The service is in `failed` and exited **78** | *Every* project is deactivated. `logsentry check` will say which and why. Exiting is deliberate: a process that is alive but shipping nothing is an invisible outage. |
-| `not readable by this user` | Permissions. On Linux the agent needs `r` on the file **and** `x` on **every** parent directory. Check with `sudo -u logsentry head -c1 /path/to/app.log`. For `/var/log/*`, `sudo usermod -aG adm logsentry` (the installer already tries this). |
-| Nothing ships and there are no errors | Most likely no new lines since the saved offset. Confirm with `logsentry list` (look at the file count) or run once with `--from-start`. |
-| A big file is not being backfilled | Deliberate. A file over 2 MB that the agent has never seen starts at the **end**, so adding one glob cannot ship 100 GB of history. `sudo -u logsentry logsentry run --from-start` once to backfill, or lower `tuning.start_from_zero_max_bytes`. |
-| `logsentry check` warns about a glob matching nothing | Normal if the app has not written yet, or if a container is not running. It is re-checked every 15 seconds. |
-| "backend unreachable" warnings | Expected while the backend restarts. Records go to `buffer/<slug>.jsonl` and replay automatically; backoff climbs 2s → 60s. Nothing is lost unless the buffer cap (5000 records/project) is hit. |
-| Agent refuses to start: "this looks like a container and the hostname is …" | Set `LOGSENTRY_HOSTNAME` to the machine's real name. Shipping under a container id would create a new Server row on every restart. |
-| Timestamps in the dashboard look wrong | Clock skew. `logsentry check` warns above 120s. Fix NTP on the host. |
-| `state file was written by host X, this host is Y` | You copied `logsentry.state.yml` between machines. Harmless — the agent re-registers. Copy only `logsentry.yml` next time. |
-| Duplicate lines after a crash | Expected. Delivery is **at-least-once**: if the process is killed between a successful POST and the offset write, those records ship again. |
-| Container stdout logs are unreadable | `/var/lib/docker/containers` is `0700 root:root`. See [section 5](#5-collecting-from-apps-that-run-in-docker). |
-| `discover-docker` skipped my container | It is not using the `json-file` log driver. Docker's `local` driver cannot be tailed as a file — switch the driver, or have the app write to a real file. |
+| Symptom                                                                     | Cause and fix                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `✗ Invalid API key`                                                         | Wrong or rotated key. Copy it again from the project page, then `logsentry remove <slug> --yes && logsentry add-project`.                                                                                                                         |
+| One project stopped, the rest are fine                                      | Its key was rotated or the project was deactivated. The warning in the log names it. This is by design — one dead key never takes the others down.                                                                                                |
+| The service is in `failed` and exited **78**                                | _Every_ project is deactivated. `logsentry check` will say which and why. Exiting is deliberate: a process that is alive but shipping nothing is an invisible outage.                                                                             |
+| `not readable by this user`                                                 | Permissions. On Linux the agent needs `r` on the file **and** `x` on **every** parent directory. Check with `sudo -u logsentry head -c1 /path/to/app.log`. For `/var/log/*`, `sudo usermod -aG adm logsentry` (the installer already tries this). |
+| Nothing ships and there are no errors                                       | Most likely no new lines since the saved offset. Confirm with `logsentry list` (look at the file count) or run once with `--from-start`.                                                                                                          |
+| A big file is not being backfilled                                          | Deliberate. A file over 2 MB that the agent has never seen starts at the **end**, so adding one glob cannot ship 100 GB of history. `sudo -u logsentry logsentry run --from-start` once to backfill, or lower `tuning.start_from_zero_max_bytes`. |
+| `logsentry check` warns about a glob matching nothing                       | Normal if the app has not written yet, or if a container is not running. It is re-checked every 15 seconds.                                                                                                                                       |
+| "backend unreachable" warnings                                              | Expected while the backend restarts. Records go to `buffer/<slug>.jsonl` and replay automatically; backoff climbs 2s → 60s. Nothing is lost unless the buffer cap (5000 records/project) is hit.                                                  |
+| Agent refuses to start: "this looks like a container and the hostname is …" | Set `LOGSENTRY_HOSTNAME` to the machine's real name. Shipping under a container id would create a new Server row on every restart.                                                                                                                |
+| Timestamps in the dashboard look wrong                                      | Clock skew. `logsentry check` warns above 120s. Fix NTP on the host.                                                                                                                                                                              |
+| `state file was written by host X, this host is Y`                          | You copied `logsentry.state.yml` between machines. Harmless — the agent re-registers. Copy only `logsentry.yml` next time.                                                                                                                        |
+| Duplicate lines after a crash                                               | Expected. Delivery is **at-least-once**: if the process is killed between a successful POST and the offset write, those records ship again.                                                                                                       |
+| Container stdout logs are unreadable                                        | `/var/lib/docker/containers` is `0700 root:root`. See [section 5](#5-collecting-from-apps-that-run-in-docker).                                                                                                                                    |
+| `discover-docker` skipped my container                                      | It is not using the `json-file` log driver. Docker's `local` driver cannot be tailed as a file — switch the driver, or have the app write to a real file.                                                                                         |
 
 ### Two behaviours that surprise people, and are on purpose
 
 **One dead project does not stop the others.** A 401 deactivates that project
 alone, parks whatever it had already read on disk, and repeats a warning every
-five minutes. Every other project keeps shipping. Only when *all* of them are
+five minutes. Every other project keeps shipping. Only when _all_ of them are
 dead does the process exit (code 78), so your supervisor notices.
 
 **Nothing in memory is ever the only copy.** A record is either at the backend or

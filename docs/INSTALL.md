@@ -16,11 +16,16 @@ One agent per server. It collects for **every project on that server**.
 ```bash
 git clone https://github.com/Rushi-eluminous/logsentry-agent.git
 cd logsentry-agent
-sudo ./install.sh
+sudo ./install.sh --server-url https://logsentry.example.com
 ```
 
-It asks for your backend URL, a project API key, and the log paths to collect —
-then installs a systemd service and starts collecting.
+Your project page in the dashboard prints this exact block with your own backend
+URL already in it — copy it from there. Drop `--server-url` and the installer asks
+for the URL instead; on a server that already has the agent the flag is ignored and
+the saved backend is kept.
+
+It then asks for a project API key and the log paths to collect, installs a systemd
+service, and starts collecting.
 
 **Run the same command again whenever you add another project to that server.** It
 detects the existing install, skips it, lists what is already collecting, and asks
@@ -48,15 +53,15 @@ sudo ./install.sh \
   --yes
 ```
 
-| Flag | |
-|---|---|
-| `--server-url URL` | backend address (first install only) |
+| Flag                                         |                                                                               |
+| -------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--server-url URL`                           | backend address (first install only)                                          |
 | `--key K` / `--key-env VAR` / `--key-file F` | the project key; the env and file forms keep it out of shell history and `ps` |
-| `--path P` | repeatable; globs allowed |
-| `--name N` | display name |
-| `--yes` | never prompt (needs `--key` and at least one `--path`) |
-| `--no-project` | install or upgrade only, skip the project step |
-| `--upgrade` | re-copy the code, refresh dependencies, restart |
+| `--path P`                                   | repeatable; globs allowed                                                     |
+| `--name N`                                   | display name                                                                  |
+| `--yes`                                      | never prompt (needs `--key` and at least one `--path`)                        |
+| `--no-project`                               | install or upgrade only, skip the project step                                |
+| `--upgrade`                                  | re-copy the code, refresh dependencies, restart                               |
 
 ---
 
@@ -66,14 +71,14 @@ sudo ./install.sh \
 the agent can read the log files. `sudo` is needed once, by the installer, to
 create the service user and the systemd unit.
 
-| Need | Linux | Windows |
-|---|---|---|
-| Read the log files | the agent user needs `r` on the file **and** `x` on every parent directory. For `/var/log/*` add it to the `adm` group (`usermod -aG adm logsentry`) — **root is not required**. `install.sh` does this for you. | read permission on the folder. **No admin required.** |
-| System CPU / RAM / disk % via psutil | none — unprivileged | none — unprivileged |
-| Per-process details of *other users'* processes | root (we do not need this) | admin (not needed) |
-| Outbound network to the backend | outbound TCP to the backend port | outbound TCP |
-| Run as a service | `systemd` — sudo once, to install the unit | NSSM or Task Scheduler |
-| **Read another container's stdout** | **root** — `/var/lib/docker/containers` is `0700 root:root`. See [DOCKER.md](DOCKER.md). | n/a |
+| Need                                            | Linux                                                                                                                                                                                                            | Windows                                               |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Read the log files                              | the agent user needs `r` on the file **and** `x` on every parent directory. For `/var/log/*` add it to the `adm` group (`usermod -aG adm logsentry`) — **root is not required**. `install.sh` does this for you. | read permission on the folder. **No admin required.** |
+| System CPU / RAM / disk % via psutil            | none — unprivileged                                                                                                                                                                                              | none — unprivileged                                   |
+| Per-process details of _other users'_ processes | root (we do not need this)                                                                                                                                                                                       | admin (not needed)                                    |
+| Outbound network to the backend                 | outbound TCP to the backend port                                                                                                                                                                                 | outbound TCP                                          |
+| Run as a service                                | `systemd` — sudo once, to install the unit                                                                                                                                                                       | NSSM or Task Scheduler                                |
+| **Read another container's stdout**             | **root** — `/var/lib/docker/containers` is `0700 root:root`. See [DOCKER.md](DOCKER.md).                                                                                                                         | n/a                                                   |
 
 `psutil.cpu_percent()`, `virtual_memory()` and `disk_usage()` read `/proc` and the
 Win32 performance counters, both readable by any local user. The agent never
@@ -156,7 +161,7 @@ python logsentry_agent.py run
 
 Rotation detection works but leans on different signals than on Linux: `st_ino` is
 unreliable on Windows, so the agent uses size-shrunk-below-offset plus `st_ctime`
-(which is *creation* time there) plus a signature of the file's first 64 bytes.
+(which is _creation_ time there) plus a signature of the file's first 64 bytes.
 `host_root` is rejected on Windows — it only means anything for a Linux container.
 
 **As a service**, with [NSSM](https://nssm.cc/):
@@ -219,14 +224,14 @@ Every step re-checks itself, which is what makes re-running safe.
 
 Installed layout:
 
-| Path | |
-|---|---|
-| `/etc/logsentry/logsentry.yml` | **Yours.** Projects, keys, log paths. `chmod 600`. |
-| `/var/lib/logsentry/logsentry.state.yml` | **The agent's.** Offsets, rotation fingerprints, server ids. |
-| `/var/lib/logsentry/buffer/<slug>.jsonl` | Records held while the backend was unreachable. |
-| `/opt/logsentry/` | Code and venv. |
-| `/usr/local/bin/logsentry` | The CLI. |
-| `/etc/systemd/system/logsentry-agent.service` | The service. |
+| Path                                          |                                                              |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| `/etc/logsentry/logsentry.yml`                | **Yours.** Projects, keys, log paths. `chmod 600`.           |
+| `/var/lib/logsentry/logsentry.state.yml`      | **The agent's.** Offsets, rotation fingerprints, server ids. |
+| `/var/lib/logsentry/buffer/<slug>.jsonl`      | Records held while the backend was unreachable.              |
+| `/opt/logsentry/`                             | Code and venv.                                               |
+| `/usr/local/bin/logsentry`                    | The CLI.                                                     |
+| `/etc/systemd/system/logsentry-agent.service` | The service.                                                 |
 
 ### Uninstall
 

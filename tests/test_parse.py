@@ -23,6 +23,12 @@ import logsentry_tail as T
      "production", "SQLSTATE gone away"),
     # syslog shape
     ("Jan  1 10:00:00 kernel: out of memory", None, None, "kernel: out of memory"),
+    # PHP error_log - the "[<date> <zone>]" wrapper comes off, "PHP Notice:" stays
+    # because it is the message a human reads, not a level token we can map
+    ("[01-Jan-2026 10:00:00 UTC] PHP Notice:  undefined index", None, None,
+     "PHP Notice:  undefined index"),
+    ("[01-Jan-2026 10:00:00 Asia/Kolkata] PHP Warning:  headers already sent",
+     None, None, "PHP Warning:  headers already sent"),
     # level with no timestamp at all
     ("FATAL cannot bind port", "FATAL", None, "cannot bind port"),
     # a message that merely CONTAINS the word error is not an error
@@ -41,9 +47,39 @@ def test_parse_line(line, level, logger, message):
     "ERROR something",
     "production.ERROR: something",
     '{"level":"error","msg":"hello"}',
+    # PHP error_log. Bracketed with a zone name is what PHP actually writes;
+    # the bare form guards the (?=\]) lookahead against over-matching.
+    "[01-Jan-2026 10:00:00 UTC] PHP Notice:  undefined index",
+    "[01-Jan-2026 10:00:00 Asia/Kolkata] PHP Warning:  headers already sent",
+    "01-Jan-2026 10:00:00 PHP Notice:  undefined index",
 ])
 def test_these_start_a_new_record(line):
     assert T.is_record_start(line) is True
+
+
+def test_consecutive_php_errors_are_separate_records():
+    """The regression this format was added for.
+
+    WordPress repeats the same notice every few seconds. Before PHP's date shape was
+    in TS_START_RE none of these lines matched anything in is_record_start(), so each
+    one fell through to "continuation" and an entire debug.log arrived as a single
+    record truncated at max_field_chars - which reads in a dashboard as "the logs are
+    not showing".
+    """
+    lines = [
+        "[01-Jan-2026 10:00:00 UTC] PHP Notice:  wp_enqueue_script called incorrectly",
+        "[01-Jan-2026 10:00:02 UTC] PHP Notice:  wp_add_inline_script called incorrectly",
+        "[01-Jan-2026 10:00:04 UTC] PHP Warning:  Cannot modify header information",
+    ]
+    assert [T.is_record_start(x) for x in lines] == [True, True, True]
+
+
+def test_php_stack_frames_still_attach_to_their_notice():
+    """Splitting on PHP dates must not split a PHP stack trace."""
+    assert T.is_record_start("[01-Jan-2026 10:00:00 UTC] PHP Fatal error:  boom") is True
+    assert T.is_record_start("Stack trace:") is False
+    assert T.is_record_start("#0 /var/www/x.php(12): foo()") is False
+    assert T.is_record_start("  thrown in /var/www/x.php on line 12") is False
 
 
 @pytest.mark.parametrize("line", [

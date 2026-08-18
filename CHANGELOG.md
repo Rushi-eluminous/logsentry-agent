@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+**PHP `error_log` timestamps are recognised.** `[10-Aug-2026 12:04:11 UTC] PHP
+Warning: ...` — day first, month as a word — matched neither of the two shapes the
+line parser knew, so every such line fell through `is_record_start()` to
+"continuation". A WordPress `debug.log` therefore arrived as **one** record, glued
+together and truncated at `max_field_chars`, which in a dashboard looks exactly like
+the logs never arrived. Each PHP error is now its own record.
+
+The timestamp itself is still handed to the backend as raw text rather than
+normalised — `normalize_ts` only emits what `datetime.fromisoformat` accepts, and
+this shape is not one of them. Splitting is what was broken; that is what is fixed.
+
+No action needed on upgrade beyond `sudo ./install.sh --upgrade`. To re-read a
+`debug.log` you already collected under the old parser, remove and re-add that
+project with `--purge-state` so its offsets reset.
+
 ## 0.2.0 — many projects per server
 
 The agent went from "one install per project" to **one install per server, serving
