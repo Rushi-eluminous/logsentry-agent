@@ -115,7 +115,10 @@ TS_START_RE = re.compile(
     r")"
 )
 
-LEVEL_WORDS = r"TRACE|DEBUG|INFO|INFORMATION|NOTICE|WARN|WARNING|ERROR|ERR|FATAL|CRITICAL|SEVERE|EMERG"
+# EMERGENCY must precede EMERG: the \b after the shorter one fails mid-word, and
+# alternation is leftmost-first, so the long form has to get the first look.
+LEVEL_WORDS = (r"TRACE|DEBUG|INFO|INFORMATION|NOTICE|WARN|WARNING|ERROR|ERR|"
+               r"FATAL|CRITICAL|SEVERE|EMERGENCY|EMERG|ALERT|DEPRECATED")
 
 # A level sitting in a *header* position: "[error]", "ERROR ", "warn:", "<INFO>", "|WARN|".
 # Anchored, because "error" appearing in the middle of a sentence is not a level.
@@ -142,10 +145,31 @@ EXC_HEADER_RE = re.compile(r"^[\w.$]*(?:Error|Exception|Throwable|Fault)\s*:")
 
 LEVEL_MAP = {
     "TRACE": "DEBUG", "DEBUG": "DEBUG",
-    "INFO": "INFO", "INFORMATION": "INFO", "NOTICE": "INFO",
+    "INFO": "INFO", "INFORMATION": "INFO", "NOTICE": "INFO", "DEPRECATED": "INFO",
     "WARN": "WARN", "WARNING": "WARN",
     "ERR": "ERROR", "ERROR": "ERROR",
     "FATAL": "FATAL", "CRITICAL": "FATAL", "SEVERE": "FATAL", "EMERG": "FATAL",
+    "EMERGENCY": "FATAL", "ALERT": "FATAL",
+}
+
+# PHP writes the level as prose - "PHP Fatal error:" is neither a bare level token
+# nor a channel.LEVEL pair, so without this every WordPress and php-fpm fatal is
+# left unlevelled and lands as INFO, which is what suppresses the alert.
+PHP_ERRORLOG_RE = re.compile(
+    r"^\s*PHP\s+(?P<lvl>Recoverable\s+fatal\s+error|Fatal\s+error|Parse\s+error"
+    r"|Core\s+warning|Core\s+error|Startup\s+error|Strict\s+Standards"
+    r"|Deprecated|Warning|Notice)\s*:\s*",
+    re.IGNORECASE,
+)
+
+# Notice/Deprecated stay INFO and Warning stays WARN on purpose: only ERROR and
+# FATAL raise an issue, so a noisy debug.log cannot turn into an alert storm.
+PHP_LEVEL_MAP = {
+    "FATAL ERROR": "FATAL", "PARSE ERROR": "FATAL",
+    "CORE ERROR": "FATAL", "STARTUP ERROR": "FATAL",
+    "RECOVERABLE FATAL ERROR": "ERROR",
+    "WARNING": "WARN", "CORE WARNING": "WARN",
+    "NOTICE": "INFO", "DEPRECATED": "INFO", "STRICT STANDARDS": "INFO",
 }
 
 # Lines that are unambiguously stack-trace / traceback continuations even though
@@ -177,9 +201,40 @@ def is_record_start(line):
         return False
     if LEVEL_TOKEN_RE.match(line) or MONOLOG_RE.match(line):
         return True
+    if PHP_ERRORLOG_RE.match(line):
+        return True
     if line.lstrip().startswith("{"):   # one-JSON-object-per-line loggers
         return True
     return False
+
+
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun",
+     "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
+
+# PHP's error_log date: "01-Jan-2026 10:00:00", optionally followed by a zone
+# NAME ("UTC", "Asia/Kolkata") rather than an offset.
+PHP_TS_RE = re.compile(
+    r"^(?P<d>\d{1,2})-(?P<mon>[A-Za-z]{3})-(?P<y>\d{4})[T ](?P<time>\d{2}:\d{2}:\d{2})"
+    r"(?:\s+[A-Za-z][A-Za-z0-9_+\-/]*)?$"
+)
+
+
+def _php_ts_to_iso(raw):
+    """"01-Jan-2026 10:00:00 UTC" -> "2026-01-01T10:00:00", or None.
+
+    A month lookup rather than strptime("%b"), which is locale-dependent and
+    would stop matching on a host running a non-English locale. The zone name is
+    dropped: mapping it needs a tz database, and a naive stamp is what the
+    backend already documents as "assume UTC".
+    """
+    m = PHP_TS_RE.match(raw.strip())
+    if not m:
+        return None
+    month = _MONTHS.get(m.group("mon").lower())
+    if month is None:
+        return None
+    return "%s-%02d-%02dT%s" % (m.group("y"), month, int(m.group("d")), m.group("time"))
 
 
 def normalize_ts(raw):
@@ -190,6 +245,9 @@ def normalize_ts(raw):
     """
     if not raw:
         return None
+    php = _php_ts_to_iso(raw)
+    if php:
+        raw = php
     s = raw.strip().replace(" ", "T").replace(",", ".")
     if s.endswith("Z"):
         s = s[:-1] + "+00:00"
@@ -230,6 +288,13 @@ def parse_line(line):
         level = LEVEL_MAP.get(m.group("lvl").upper())
         logger_name = m.group("chan")
         rest = rest[m.end():]
+
+    if level is None:
+        m = PHP_ERRORLOG_RE.match(rest)
+        if m:
+            level = PHP_LEVEL_MAP.get(re.sub(r"\s+", " ", m.group("lvl")).upper())
+            logger_name = logger_name or "php"
+            rest = rest[m.end():]
 
     for _ in range(3):
         if level is None:

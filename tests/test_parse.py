@@ -23,12 +23,27 @@ import logsentry_tail as T
      "production", "SQLSTATE gone away"),
     # syslog shape
     ("Jan  1 10:00:00 kernel: out of memory", None, None, "kernel: out of memory"),
-    # PHP error_log - the "[<date> <zone>]" wrapper comes off, "PHP Notice:" stays
-    # because it is the message a human reads, not a level token we can map
-    ("[01-Jan-2026 10:00:00 UTC] PHP Notice:  undefined index", None, None,
-     "PHP Notice:  undefined index"),
+    # PHP error_log - the "[<date> <zone>]" wrapper comes off and PHP's prose level
+    # ("PHP Notice:") is read as the level, so fatals can reach ERROR_LEVELS.
+    ("[01-Jan-2026 10:00:00 UTC] PHP Notice:  undefined index", "INFO", "php",
+     "undefined index"),
     ("[01-Jan-2026 10:00:00 Asia/Kolkata] PHP Warning:  headers already sent",
-     None, None, "PHP Warning:  headers already sent"),
+     "WARN", "php", "headers already sent"),
+    ("[10-Aug-2026 12:04:11 UTC] PHP Fatal error:  Uncaught Error: boom", "FATAL",
+     "php", "Uncaught Error: boom"),
+    ("[10-Aug-2026 12:04:11 UTC] PHP Parse error:  syntax error", "FATAL", "php",
+     "syntax error"),
+    ("[10-Aug-2026 12:04:11 UTC] PHP Recoverable fatal error:  Object of class X",
+     "ERROR", "php", "Object of class X"),
+    ("[10-Aug-2026 12:04:11 UTC] PHP Deprecated:  Function x() is deprecated",
+     "INFO", "php", "Function x() is deprecated"),
+    # a PHP fatal with no timestamp at all still gets its level
+    ("PHP Fatal error:  boom", "FATAL", "php", "boom"),
+    # Monolog's two top PSR-3 levels - EMERGENCY must not be shadowed by EMERG
+    ("[2026-01-01 10:00:00] production.ALERT: disk gone", "FATAL", "production",
+     "disk gone"),
+    ("[2026-01-01 10:00:00] production.EMERGENCY: melting", "FATAL", "production",
+     "melting"),
     # level with no timestamp at all
     ("FATAL cannot bind port", "FATAL", None, "cannot bind port"),
     # a message that merely CONTAINS the word error is not an error
@@ -52,6 +67,8 @@ def test_parse_line(line, level, logger, message):
     "[01-Jan-2026 10:00:00 UTC] PHP Notice:  undefined index",
     "[01-Jan-2026 10:00:00 Asia/Kolkata] PHP Warning:  headers already sent",
     "01-Jan-2026 10:00:00 PHP Notice:  undefined index",
+    # PHP with the date suppressed (log_errors without a timestamp)
+    "PHP Fatal error:  Uncaught Error: boom",
 ])
 def test_these_start_a_new_record(line):
     assert T.is_record_start(line) is True
@@ -80,6 +97,17 @@ def test_php_stack_frames_still_attach_to_their_notice():
     assert T.is_record_start("Stack trace:") is False
     assert T.is_record_start("#0 /var/www/x.php(12): foo()") is False
     assert T.is_record_start("  thrown in /var/www/x.php on line 12") is False
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("01-Jan-2026 10:00:00 UTC", "2026-01-01T10:00:00"),
+    ("10-Aug-2026 12:04:11", "2026-08-10T12:04:11"),
+    # a zone NAME carries no offset we can apply, so it is dropped, not guessed at
+    ("01-Jan-2026 10:00:00 Asia/Kolkata", "2026-01-01T10:00:00"),
+    ("32-Xxx-2026 10:00:00", None),
+])
+def test_normalize_ts_handles_php_dates(raw, expected):
+    assert T.normalize_ts(raw) == expected
 
 
 @pytest.mark.parametrize("line", [
